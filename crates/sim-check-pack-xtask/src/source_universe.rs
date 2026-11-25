@@ -80,7 +80,18 @@ mod tests {
             !claims(&before).iter().any(|claim| claim == "10"),
             "claim 10 is not proved before the source-universe receipt"
         );
-        let after = admit_source_universe(&subject).expect("admitted");
+        let observed = admit_source_universe(&subject);
+        if crate::projected_source_tests::portable_projection() {
+            let error = observed.expect_err("projected source refusal");
+            assert_eq!(error.code, "source-gap");
+            assert_eq!(
+                error.detail,
+                r#"Qualification("exact returned symlink-escape")"#
+            );
+            assert_eq!(final_catalog("").expect("catalog after refusal"), before);
+            return;
+        }
+        let after = observed.expect("admitted");
         assert_eq!(claims(&after), vec!["10".to_owned()]);
         assert_eq!(field(&after, "subject").as_deref(), Some(subject.as_str()));
         assert_eq!(field(&after, "seal").as_deref(), Some("unclaimed"));
