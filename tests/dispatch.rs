@@ -119,6 +119,20 @@ fn every_contract_route_matches_the_engine_byte_for_byte_on_nested_packages() {
         args.extend(tail);
         xtask::run(args).unwrap_or_else(|err| panic!("xtask {command}: {err}"));
     }
+    // The direct oracle uses the standalone engine lock. Aggregate Cargo
+    // configuration may replace crates.io with a different workspace closure.
+    let cache = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cargo"))
+        .canonicalize()
+        .expect("locate the original registry cache");
+    let reference_home = direct.root.parent().unwrap().join("reference-cargo");
+    let registry = reference_home.join("registry");
+    fs::create_dir_all(&registry).unwrap();
+    for name in ["index", "cache"] {
+        std::os::unix::fs::symlink(cache.join("registry").join(name), registry.join(name))
+            .expect("bind the offline registry index and crate archives");
+    }
     for (command, tail) in [
         ("repo-contract", emit_args(&emitted_direct)),
         ("validation-matrix", Vec::new()),
@@ -127,7 +141,9 @@ fn every_contract_route_matches_the_engine_byte_for_byte_on_nested_packages() {
         let status = std::process::Command::new("cargo")
             .current_dir(source_checkout_root())
             .env_remove("RUSTUP_TOOLCHAIN")
-            .args(["run", "--quiet", "--locked", "--manifest-path"])
+            .env("CARGO_HOME", &reference_home)
+            .env("CARGO_TARGET_DIR", reference_home.join("target"))
+            .args(["run", "--quiet", "--locked", "--offline", "--manifest-path"])
             .arg(source_checkout_root().join("crates/simdoc/Cargo.toml"))
             .args(["--", command, "--repo"])
             .arg(&direct.root)
