@@ -17,7 +17,86 @@ use std::{
 };
 
 fn tooling_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // The committed checkout is the directory whose source this test compiled.
+    // A generated package is a link farm and is not that checkout.
+    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let src = manifest_root.join("src");
+    if let Ok(linked) = fs::read_link(&src) {
+        let linked = if linked.is_absolute() {
+            linked
+        } else {
+            manifest_root.join(linked)
+        };
+        if let Some(root) = linked.parent() {
+            return root.to_path_buf();
+        }
+    }
+    manifest_root
+}
+
+fn pinned_channel(root: &Path) -> String {
+    let path = root.join("rust-toolchain.toml");
+    let text =
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    text.lines()
+        .find_map(|line| {
+            let rest = line.trim().strip_prefix("channel")?;
+            let rest = rest.trim().strip_prefix('=')?.trim().trim_matches('"');
+            if rest.is_empty() {
+                None
+            } else {
+                Some(rest.to_owned())
+            }
+        })
+        .expect("rust-toolchain.toml pins a channel")
+}
+
+fn pinned_cargo() -> PathBuf {
+    // The aggregate compiler is not the toolchain this checkout pins.
+    // The committed engine is built by the cargo in that toolchain directory.
+    let channel = pinned_channel(&tooling_root());
+    let toolchains = home().join(".rustup").join("toolchains");
+    let prefix = format!("{channel}-");
+    let mut found = Vec::new();
+    for entry in fs::read_dir(&toolchains)
+        .unwrap_or_else(|err| panic!("read {}: {err}", toolchains.display()))
+    {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let cargo = entry.path().join("bin").join("cargo");
+        if cargo.is_file() {
+            found.push(cargo);
+        }
+    }
+    assert!(
+        found.len() == 1,
+        "pinned toolchain {channel} must name one cargo under {}, found {found:?}",
+        toolchains.display()
+    );
+    found.remove(0)
+}
+
+fn committed_cargo() -> Command {
+    let cargo = pinned_cargo();
+    let bin = cargo
+        .parent()
+        .expect("pinned cargo sits in a bin directory");
+    let mut command = Command::new(&cargo);
+    // A caller cargo home can replace crates.io, and the aggregate compiler
+    // is not the pinned toolchain. This build uses the ordinary cache, the
+    // committed lock, and the pinned siblings.
+    command.env_remove("CARGO_HOME");
+    command.env_remove("RUSTUP_TOOLCHAIN");
+    command.env_remove("RUSTC_WRAPPER");
+    command.env_remove("RUSTC_WORKSPACE_WRAPPER");
+    command.env("CARGO", &cargo);
+    command.env("RUSTC", bin.join("rustc"));
+    command.env("RUSTDOC", bin.join("rustdoc"));
+    command
 }
 
 fn scratch(label: &str) -> PathBuf {
@@ -182,7 +261,8 @@ fn a_fake_rustup_and_fake_path_tools_are_never_run_before_or_after_launch() {
     };
     let mut command = Command::new(&engine);
     engine_args(&mut command);
-    command.env("CARGO", &real_cargo);
+    // The aggregate compiler is not the toolchain this engine was built with.
+    command.env("CARGO", pinned_cargo());
     assert!(command.output().unwrap().status.success());
 
     // Nothing the caller exports steers the programs the engine launches: a
@@ -190,7 +270,7 @@ fn a_fake_rustup_and_fake_path_tools_are_never_run_before_or_after_launch() {
     let mut command = Command::new(&engine);
     engine_args(&mut command);
     command
-        .env("CARGO", &real_cargo)
+        .env("CARGO", pinned_cargo())
         .env("GIT_DIR", "/nonexistent-git-dir")
         .env("GIT_WORK_TREE", "/nonexistent-work-tree")
         .env("CARGO_BUILD_TARGET", "no-such-target")
@@ -236,16 +316,22 @@ fn a_fake_rustup_and_fake_path_tools_are_never_run_before_or_after_launch() {
 }
 
 /// The engine executable, built once per test process into a private target
-/// directory by the toolchain running these tests. (The launcher itself builds
+/// directory by the toolchain this checkout pins. (The launcher itself builds
 /// into its own private directory, which it removes with its process.)
 fn engine_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BUILT
         .get_or_init(|| {
             let target = scratch("isolation-engine-target");
-            let status = Command::new(env!("CARGO"))
+            let status = committed_cargo()
                 .current_dir(tooling_root())
-                .args(["build", "--quiet", "--locked", "--manifest-path"])
+                .args([
+                    "build",
+                    "--quiet",
+                    "--locked",
+                    "--offline",
+                    "--manifest-path",
+                ])
                 .arg(tooling_root().join("crates/simdoc/Cargo.toml"))
                 .arg("--target-dir")
                 .arg(&target)
@@ -359,7 +445,7 @@ fn cargo_configuration_never_reaches_the_engine() {
     command
         .env_clear()
         .env("HOME", home())
-        .env("CARGO", &real_cargo)
+        .env("CARGO", pinned_cargo())
         .current_dir(&repo)
         .args([
             "repo-contract",
@@ -419,7 +505,7 @@ fn a_farm_manifest_cannot_point_cargo_outside_the_bound_closure() {
         Command::new(engine_binary())
             .env_clear()
             .env("HOME", home())
-            .env("CARGO", &real_cargo)
+            .env("CARGO", pinned_cargo())
             .env("SIMDOC_CARGO_MANIFEST_PATH", farm.join("Cargo.toml"))
             .current_dir(&repo)
             .args(["simdoc", "--repo-root", ".", "--rustdoc", "skip"])
@@ -477,7 +563,7 @@ fn a_launcher_refuses_an_engine_whose_source_or_lock_changed_after_the_pin() {
     let dir = scratch("isolation-mutated-engine");
     let root = dir.join("tooling");
     copy_tooling(&tooling_root(), &root);
-    let build = Command::new(env!("CARGO"))
+    let build = committed_cargo()
         .current_dir(&root)
         .args([
             "build",
@@ -499,7 +585,7 @@ fn a_launcher_refuses_an_engine_whose_source_or_lock_changed_after_the_pin() {
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &dir)
-        .env("CARGO", env!("CARGO"))
+        .env("CARGO", pinned_cargo())
         .current_dir(&root)
         .args(["simdoc-pin", "--check"])
         .output()
