@@ -122,10 +122,50 @@ fn a_substituted_compiler_cannot_build_the_engine() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+fn tool_release(tool: &std::path::Path) -> Option<String> {
+    let output = Command::new(tool)
+        .args(["--version", "--verbose"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    text.lines().find_map(|line| {
+        line.strip_prefix("release:")
+            .map(|value| value.trim().to_owned())
+    })
+}
+
+/// The `cargo` that started this process is the pinned channel.
+///
+/// This is the same toolchain `simdoc-pin --check` measures. The expected
+/// result below follows it: success on the pin, and the refusal on any
+/// other compiler.
+fn running_on_pinned_toolchain() -> bool {
+    let Some(cargo) = std::env::var_os("CARGO").map(PathBuf::from) else {
+        return false;
+    };
+    if !cargo.is_absolute() {
+        return false;
+    }
+    let Some(root) = cargo.parent().and_then(|bin| bin.parent()) else {
+        return false;
+    };
+    let pinned = pinned_channel();
+    let Some(cargo_release) = tool_release(&root.join("bin/cargo")) else {
+        return false;
+    };
+    let Some(rustc_release) = tool_release(&root.join("bin/rustc")) else {
+        return false;
+    };
+    cargo_release == pinned && rustc_release == pinned
+}
+
 /// On the pinned toolchain, the committed identity is current. On any other
-/// toolchain, `simdoc-pin --check` refuses that toolchain. The aggregate
-/// compiler is not the owner pin, and that refusal is its result. A stale
-/// pin on the pinned toolchain still fails.
+/// toolchain, `simdoc-pin --check` must refuse that toolchain. Accepting
+/// the other outcome is a failure. A stale pin on the pinned toolchain
+/// still fails.
 #[test]
 fn the_committed_engine_identity_is_current() {
     let result = xtask::run(vec![
@@ -133,10 +173,12 @@ fn the_committed_engine_identity_is_current() {
         "simdoc-pin".to_owned(),
         "--check".to_owned(),
     ]);
-    match result {
-        Ok(()) => {}
-        Err(err) if err.contains(&format!("not the pinned {}", pinned_channel())) => {}
-        Err(err) => panic!("the committed engine identity is current: {err}"),
+    let refusal = format!("not the pinned {}", pinned_channel());
+    if running_on_pinned_toolchain() {
+        result.expect("the committed engine identity is current");
+    } else {
+        let err = result.expect_err("a toolchain other than the pin must be refused");
+        assert!(err.contains(&refusal), "{err}");
     }
 }
 
