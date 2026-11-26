@@ -77,7 +77,7 @@ pub(crate) fn toolchain_files(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// SHA-256 over [`toolchain_files`] of the toolchain rooted at `root`: each
 /// file's slash-separated path relative to the root, a NUL, its length
 /// (u64 little-endian), and its bytes, streamed in path order.
-pub(crate) fn toolchain_digest(root: &Path) -> io::Result<String> {
+pub fn toolchain_digest(root: &Path) -> io::Result<String> {
     use std::io::Read;
 
     let mut hasher = Sha256::new();

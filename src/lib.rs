@@ -109,6 +109,7 @@ pub use atelier::{
 pub use cardspine::{CARD_CONTENT_ID_ALGORITHM, Card, CardSpine, card_content_id};
 pub use citizenize::{CitizenizeReport, citizenize_arg, citizenize_path};
 pub use docencoder::{DocEncoder, DocPosition};
+pub use toolchain_identity::toolchain_digest;
 
 /// Dispatches an xtask command-line argument vector to the matching task.
 ///

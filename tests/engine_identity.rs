@@ -122,7 +122,8 @@ fn a_substituted_compiler_cannot_build_the_engine() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-fn tool_release(tool: &std::path::Path) -> Option<String> {
+/// `(release, commit-hash, host)` from `<tool> --version --verbose`.
+fn tool_identity(tool: &std::path::Path) -> Option<(String, String, String)> {
     let output = Command::new(tool)
         .args(["--version", "--verbose"])
         .output()
@@ -131,17 +132,49 @@ fn tool_release(tool: &std::path::Path) -> Option<String> {
         return None;
     }
     let text = String::from_utf8(output.stdout).ok()?;
-    text.lines().find_map(|line| {
-        line.strip_prefix("release:")
-            .map(|value| value.trim().to_owned())
-    })
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(name).map(|value| value.trim().to_owned()))
+    };
+    Some((field("release:")?, field("commit-hash:")?, field("host:")?))
 }
 
-/// The `cargo` that started this process is the pinned channel.
+/// One committed encoder value. A digest is read from the toolchain table.
+fn committed_value(key: &str) -> Option<String> {
+    let text = fs::read_to_string(tooling_root().join("Cargo.toml")).ok()?;
+    if let Some(value) = text.lines().find_map(|line| {
+        let rest = line
+            .trim()
+            .strip_prefix(key)?
+            .trim_start()
+            .strip_prefix('=')?;
+        Some(rest.trim().trim_matches('"').to_owned())
+    }) {
+        return Some(value);
+    }
+    let mut in_table = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_table = line == "[workspace.metadata.sim.encoder.toolchain_sha256]";
+            continue;
+        }
+        if in_table
+            && let Some((found, value)) = line.split_once('=')
+            && found.trim().trim_matches('"') == key
+        {
+            return Some(value.trim().trim_matches('"').to_owned());
+        }
+    }
+    None
+}
+
+/// The running toolchain is the committed pin, not merely its release string.
 ///
-/// This is the same toolchain `simdoc-pin --check` measures. The expected
-/// result below follows it: success on the pin, and the refusal on any
-/// other compiler.
+/// Success requires the pinned release, the committed cargo and rustc
+/// commits, and the content digest committed for this host. A compiler that
+/// reports the pinned release and hashes to any other digest is not the pin.
+/// The expected result below follows that identity.
 fn running_on_pinned_toolchain() -> bool {
     let Some(cargo) = std::env::var_os("CARGO").map(PathBuf::from) else {
         return false;
@@ -152,20 +185,34 @@ fn running_on_pinned_toolchain() -> bool {
     let Some(root) = cargo.parent().and_then(|bin| bin.parent()) else {
         return false;
     };
+    let Some((cargo_release, cargo_commit, cargo_host)) = tool_identity(&root.join("bin/cargo"))
+    else {
+        return false;
+    };
+    let Some((rustc_release, rustc_commit, rustc_host)) = tool_identity(&root.join("bin/rustc"))
+    else {
+        return false;
+    };
     let pinned = pinned_channel();
-    let Some(cargo_release) = tool_release(&root.join("bin/cargo")) else {
+    if cargo_release != pinned
+        || rustc_release != pinned
+        || cargo_host != rustc_host
+        || committed_value("toolchain").as_deref() != Some(pinned.as_str())
+        || committed_value("cargo_commit").as_deref() != Some(cargo_commit.as_str())
+        || committed_value("rustc_commit").as_deref() != Some(rustc_commit.as_str())
+    {
+        return false;
+    }
+    let Ok(digest) = xtask::toolchain_digest(root) else {
         return false;
     };
-    let Some(rustc_release) = tool_release(&root.join("bin/rustc")) else {
-        return false;
-    };
-    cargo_release == pinned && rustc_release == pinned
+    committed_value(&rustc_host).as_deref() == Some(digest.as_str())
 }
 
-/// On the pinned toolchain, the committed identity is current. On any other
-/// toolchain, `simdoc-pin --check` must refuse that toolchain. Accepting
-/// the other outcome is a failure. A stale pin on the pinned toolchain
-/// still fails.
+/// On the committed toolchain identity, `simdoc-pin --check` must succeed.
+/// On any other toolchain, including one that only reports the pinned
+/// release, it must refuse. Accepting the other outcome is a failure. A
+/// stale pin on the real toolchain still fails.
 #[test]
 fn the_committed_engine_identity_is_current() {
     let result = xtask::run(vec![
@@ -173,12 +220,15 @@ fn the_committed_engine_identity_is_current() {
         "simdoc-pin".to_owned(),
         "--check".to_owned(),
     ]);
-    let refusal = format!("not the pinned {}", pinned_channel());
     if running_on_pinned_toolchain() {
         result.expect("the committed engine identity is current");
     } else {
         let err = result.expect_err("a toolchain other than the pin must be refused");
-        assert!(err.contains(&refusal), "{err}");
+        let release_refusal = format!("not the pinned {}", pinned_channel());
+        assert!(
+            err.contains(&release_refusal) || err.contains("committed engine identity is stale"),
+            "{err}"
+        );
     }
 }
 
