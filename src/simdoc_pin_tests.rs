@@ -27,11 +27,11 @@ fn temp_root(label: &str) -> PathBuf {
 }
 
 /// A tooling checkout holding a minimal engine tree.
-fn tooling(label: &str) -> PathBuf {
+fn tooling(label: &str, channel: &str) -> PathBuf {
     let root = temp_root(label);
     fs::write(
         root.join("rust-toolchain.toml"),
-        "[toolchain]\nchannel = \"1.96.0\"\n",
+        format!("[toolchain]\nchannel = \"{channel}\"\n"),
     )
     .unwrap();
     let simdoc = root.join("crates/simdoc");
@@ -86,7 +86,7 @@ fn the_committed_identity_round_trips_through_the_manifest() {
 
 #[test]
 fn the_source_digest_binds_every_engine_file_and_refuses_symlinks() {
-    let root = tooling("pin-digest");
+    let root = tooling("pin-digest", "1.96.0");
     let simdoc = root.join("crates/simdoc");
     let first = source_digest(&simdoc).unwrap();
     assert_eq!(first, source_digest(&simdoc).unwrap());
@@ -112,7 +112,9 @@ fn the_source_digest_binds_every_engine_file_and_refuses_symlinks() {
 
 #[test]
 fn a_modified_engine_is_refused_until_it_is_pinned_again() {
-    let root = tooling("pin-verify");
+    let cargo = PathBuf::from(env::var_os("CARGO").expect("cargo runs the tests"));
+    let (release, _, _) = reported(&cargo).unwrap();
+    let root = tooling("pin-verify", &release);
     let pin = EncoderPin::measure(&root, &root.join("crates/simdoc")).unwrap();
     verify_source(&root, &pin).unwrap();
 
@@ -143,10 +145,14 @@ fn a_modified_engine_is_refused_until_it_is_pinned_again() {
     run(&root, &["--check".to_owned()]).unwrap();
     fs::write(
         root.join("rust-toolchain.toml"),
-        "[toolchain]\nchannel = \"1.97.1\"\n",
+        format!("[toolchain]\nchannel = \"{release}-mismatch\"\n"),
     )
     .unwrap();
-    assert!(run(&root, &["--check".to_owned()]).is_err());
+    let err = run(&root, &["--check".to_owned()]).unwrap_err();
+    assert!(
+        err.contains(&format!("not the pinned {release}-mismatch")),
+        "{err}"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
