@@ -139,9 +139,29 @@ fn tool_identity(tool: &std::path::Path) -> Option<(String, String, String)> {
     Some((field("release:")?, field("commit-hash:")?, field("host:")?))
 }
 
+/// The checkout whose source this package compiled.
+///
+/// A generated workspace member's Cargo.toml is a shim and omits the
+/// committed encoder identity. The physical `src` directory's parent is
+/// that checkout, and it is the manifest `simdoc-pin` checks.
+fn committed_root() -> PathBuf {
+    let package = tooling_root();
+    let Ok(source) = fs::canonicalize(package.join("src")) else {
+        return package;
+    };
+    let Some(owner) = source.parent() else {
+        return package;
+    };
+    if source == owner.join("src") {
+        owner.to_path_buf()
+    } else {
+        package
+    }
+}
+
 /// One committed encoder value. A digest is read from the toolchain table.
 fn committed_value(key: &str) -> Option<String> {
-    let text = fs::read_to_string(tooling_root().join("Cargo.toml")).ok()?;
+    let text = fs::read_to_string(committed_root().join("Cargo.toml")).ok()?;
     if let Some(value) = text.lines().find_map(|line| {
         let rest = line
             .trim()

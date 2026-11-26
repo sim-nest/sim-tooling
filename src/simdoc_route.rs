@@ -44,8 +44,11 @@ pub(crate) fn tooling_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Verify the package links still select the owner whose source Cargo compiled.
-fn engine_root() -> Result<&'static Path, String> {
+/// The checkout whose source this binary compiled.
+///
+/// A generated package manifest is not that checkout. `simdoc-pin` reads
+/// the identity committed there.
+pub(crate) fn engine_root() -> Result<&'static Path, String> {
     let owner = Path::new(env!("SIM_XTASK_SOURCE_OWNER"));
     verify_owner_paths(&tooling_root(), owner)?;
     Ok(owner)
