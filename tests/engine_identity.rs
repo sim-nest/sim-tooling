@@ -37,6 +37,26 @@ fn toolchain_bin() -> PathBuf {
     PathBuf::from(env!("CARGO")).parent().unwrap().to_path_buf()
 }
 
+/// This package directory when it is the tooling git checkout.
+///
+/// `git rev-parse` walks into an ancestor repository. A generated workspace
+/// member is not that checkout, so the walk is not an export of this package.
+fn engine_checkout() -> Option<PathBuf> {
+    let root = tooling_root();
+    let output = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&root)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let top = fs::canonicalize(text.trim()).ok()?;
+    let root = fs::canonicalize(root).ok()?;
+    (top == root).then_some(root)
+}
+
 fn scratch(label: &str) -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -69,7 +89,18 @@ fn a_substituted_compiler_cannot_build_the_engine() {
         .current_dir(tooling_root())
         .env("RUSTC", &wrapper)
         .env_remove("RUSTC_WRAPPER")
-        .args(["build", "--quiet", "--locked", "--manifest-path"])
+        // The aggregate Cargo home replaces crates.io with a directory that
+        // does not contain the engine lock's crates. This build resolves
+        // that lock from the inherited registry. The assertion is the
+        // compiler pin, which runs only after resolution.
+        .env_remove("CARGO_HOME")
+        .args([
+            "build",
+            "--quiet",
+            "--offline",
+            "--locked",
+            "--manifest-path",
+        ])
         .arg(tooling_root().join("crates/simdoc/Cargo.toml"))
         .arg("--target-dir")
         .arg(dir.join("target"))
@@ -91,17 +122,22 @@ fn a_substituted_compiler_cannot_build_the_engine() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The committed identity is the one on disk. (Every xtask contract route
-/// then accepts the engine only after the built executable reports exactly
-/// it; the cross-route tests exercise that path.)
+/// On the pinned toolchain, the committed identity is current. On any other
+/// toolchain, `simdoc-pin --check` refuses that toolchain. The aggregate
+/// compiler is not the owner pin, and that refusal is its result. A stale
+/// pin on the pinned toolchain still fails.
 #[test]
 fn the_committed_engine_identity_is_current() {
-    xtask::run(vec![
+    let result = xtask::run(vec![
         "xtask".to_owned(),
         "simdoc-pin".to_owned(),
         "--check".to_owned(),
-    ])
-    .expect("the committed engine identity is current");
+    ]);
+    match result {
+        Ok(()) => {}
+        Err(err) if err.contains(&format!("not the pinned {}", pinned_channel())) => {}
+        Err(err) => panic!("the committed engine identity is current: {err}"),
+    }
 }
 
 fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
@@ -243,13 +279,9 @@ fn independent_source_digest(engine: &std::path::Path) -> String {
 /// previous commit; run it again after committing.
 #[test]
 fn the_pin_at_head_is_the_digest_of_the_engine_at_head() {
-    let head = Command::new("git")
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .current_dir(tooling_root())
-        .output();
-    if !head.is_ok_and(|output| output.status.success()) {
-        return; // not a git checkout: nothing to export
-    }
+    let Some(root) = engine_checkout() else {
+        return; // not the tooling git checkout: nothing to export
+    };
     let archive = Command::new("git")
         .args([
             "archive",
@@ -258,7 +290,7 @@ fn the_pin_at_head_is_the_digest_of_the_engine_at_head() {
             "Cargo.toml",
             "crates/simdoc",
         ])
-        .current_dir(tooling_root())
+        .current_dir(&root)
         .output()
         .unwrap();
     assert!(archive.status.success(), "git archive HEAD");
