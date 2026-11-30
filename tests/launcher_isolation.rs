@@ -563,6 +563,26 @@ fn a_launcher_refuses_an_engine_whose_source_or_lock_changed_after_the_pin() {
     let dir = scratch("isolation-mutated-engine");
     let root = dir.join("tooling");
     copy_tooling(&tooling_root(), &root);
+    // The root lock is gitignored. A workspace resolve can record its
+    // registry crates as path packages, and `--locked` then refuses the
+    // xtask build. Refresh only this copy. The engine lock is the pin.
+    let engine_lock = root.join("crates/simdoc/Cargo.lock");
+    let engine_before = fs::read(&engine_lock).unwrap();
+    let refresh = committed_cargo()
+        .current_dir(&root)
+        .args(["generate-lockfile", "--offline"])
+        .output()
+        .unwrap();
+    assert!(
+        refresh.status.success(),
+        "refresh the copied root lock: {}",
+        String::from_utf8_lossy(&refresh.stderr)
+    );
+    assert_eq!(
+        fs::read(&engine_lock).unwrap(),
+        engine_before,
+        "the copied engine lock stays the pin"
+    );
     let build = committed_cargo()
         .current_dir(&root)
         .args([
