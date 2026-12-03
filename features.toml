@@ -256,6 +256,16 @@ composes = [
 ]
 
 [[route]]
+id = "route/check-conformance-pack"
+task = "Check bounded evidence with a conformance pack"
+audiences = ["code", "framework"]
+steps = [
+  { feature = "feature/sim-sdk/neutral-conformance-packs", why = "Select the checker and its supported evidence scope from the SDK pack catalog." },
+  { feature = "feature/sim-tooling/conformance-pack-invocation", why = "Prepare the exact invocation and checked result. Issuing a live receipt also requires the SDK owner's currentness selection." },
+  { specimen = "spec-test/sim-tooling/src/check_pack", why = "Exercise the checker against its evidence, binding and subject through the isolated command." },
+]
+
+[[route]]
 id = "route/prove-benchmark-workload-neutrality"
 task = "Prove the benchmark harness is workload neutral"
 audiences = ["user", "code", "framework"]

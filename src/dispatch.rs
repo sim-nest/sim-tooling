@@ -121,9 +121,10 @@ pub(crate) fn dispatch(args: Vec<String>) -> Result<(), String> {
         [_, command, rest @ ..] if command == "validation-matrix" || command == "crate-catalog" => {
             simdoc_route::run_forwarded(command, rest)
         }
-        // The explicit, reviewed update of the committed engine identity.
+        // The committed engine identity lives in the checkout whose source
+        // this binary compiled. A generated package manifest does not carry it.
         [_, command, rest @ ..] if command == "simdoc-pin" => {
-            simdoc_pin::run(&simdoc_route::tooling_root(), rest)
+            simdoc_pin::run(simdoc_route::engine_root()?, rest)
         }
         [_, command, ..] if command == "citizenize" => citizenize::run(args),
         [program, ..] => Err(format!("usage: {program} <{USAGE_COMMANDS}>")),

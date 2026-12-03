@@ -12,6 +12,7 @@
       "root": ".",
       "target_kinds": [
         "bin",
+        "custom-build",
         "example",
         "lib",
         "test"
@@ -22,7 +23,7 @@
       "generated_readme": false,
       "manifest": "crates/sim-check-pack-ubuntu-pc/Cargo.toml",
       "name": "sim-check-pack-ubuntu-pc",
-      "publish": "true",
+      "publish": "false",
       "readme": "crates/sim-check-pack-ubuntu-pc/README.md",
       "root": "crates/sim-check-pack-ubuntu-pc",
       "target_kinds": [

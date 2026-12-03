@@ -76,6 +76,37 @@ fn source_checkout_root() -> PathBuf {
     manifest_root
 }
 
+fn repo_toolchain_channel(root: &std::path::Path) -> String {
+    let text =
+        fs::read_to_string(root.join("rust-toolchain.toml")).expect("read rust-toolchain.toml");
+    let table: toml::Table = text.parse().expect("parse rust-toolchain.toml");
+    table
+        .get("toolchain")
+        .and_then(toml::Value::as_table)
+        .and_then(|toolchain| toolchain.get("channel"))
+        .and_then(toml::Value::as_str)
+        .expect("rust-toolchain channel")
+        .to_owned()
+}
+
+fn toolchain_tool(channel: &str, tool: &str) -> PathBuf {
+    let output = std::process::Command::new("rustup")
+        .args(["which", "--toolchain", channel, tool])
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .output()
+        .unwrap_or_else(|err| panic!("locate {tool} for {channel}: {err}"));
+    assert!(
+        output.status.success(),
+        "locate {tool} for {channel}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    PathBuf::from(
+        String::from_utf8(output.stdout)
+            .expect("toolchain path is utf-8")
+            .trim(),
+    )
+}
+
 const CONTRACT_ARTIFACTS: [&str; 11] = [
     "card-index.json",
     "card-index.md",
@@ -119,16 +150,54 @@ fn every_contract_route_matches_the_engine_byte_for_byte_on_nested_packages() {
         args.extend(tail);
         xtask::run(args).unwrap_or_else(|err| panic!("xtask {command}: {err}"));
     }
+    // The direct oracle uses the standalone engine lock and this repo's
+    // toolchain. Aggregate Cargo configuration may replace crates.io with a
+    // different workspace closure. An inherited admission pin selects another
+    // compiler, and removing that pin lets the rustup proxy re-resolve from
+    // each crate directory: registry crates then differ from simdoc.
+    let repo = source_checkout_root();
+    let channel = repo_toolchain_channel(&repo);
+    let cargo_bin = toolchain_tool(&channel, "cargo");
+    let rustc_bin = toolchain_tool(&channel, "rustc");
+    let rustdoc_bin = toolchain_tool(&channel, "rustdoc");
+    let mut toolchain_path = std::ffi::OsString::from(
+        cargo_bin
+            .parent()
+            .expect("toolchain cargo lives in a bin directory"),
+    );
+    if let Some(rest) = std::env::var_os("PATH") {
+        toolchain_path.push(":");
+        toolchain_path.push(rest);
+    }
+    let cache = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cargo"))
+        .canonicalize()
+        .expect("locate the original registry cache");
+    let reference_home = direct.root.parent().unwrap().join("reference-cargo");
+    let registry = reference_home.join("registry");
+    fs::create_dir_all(&registry).unwrap();
+    for name in ["index", "cache"] {
+        std::os::unix::fs::symlink(cache.join("registry").join(name), registry.join(name))
+            .expect("bind the offline registry index and crate archives");
+    }
     for (command, tail) in [
         ("repo-contract", emit_args(&emitted_direct)),
         ("validation-matrix", Vec::new()),
         ("crate-catalog", Vec::new()),
     ] {
-        let status = std::process::Command::new("cargo")
-            .current_dir(source_checkout_root())
-            .env_remove("RUSTUP_TOOLCHAIN")
-            .args(["run", "--quiet", "--locked", "--manifest-path"])
-            .arg(source_checkout_root().join("crates/simdoc/Cargo.toml"))
+        let status = std::process::Command::new(&cargo_bin)
+            .current_dir(&repo)
+            .env("PATH", &toolchain_path)
+            .env("RUSTUP_TOOLCHAIN", &channel)
+            .env("RUSTC", &rustc_bin)
+            .env("RUSTDOC", &rustdoc_bin)
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
+            .env("CARGO_HOME", &reference_home)
+            .env("CARGO_TARGET_DIR", reference_home.join("target"))
+            .args(["run", "--quiet", "--locked", "--offline", "--manifest-path"])
+            .arg(repo.join("crates/simdoc/Cargo.toml"))
             .args(["--", command, "--repo"])
             .arg(&direct.root)
             .args(tail)

@@ -44,6 +44,32 @@ pub(crate) fn tooling_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The checkout whose source this binary compiled.
+///
+/// A generated package manifest is not that checkout. `simdoc-pin` reads
+/// the identity committed there.
+pub(crate) fn engine_root() -> Result<&'static Path, String> {
+    let owner = Path::new(env!("SIM_XTASK_SOURCE_OWNER"));
+    verify_owner_paths(&tooling_root(), owner)?;
+    Ok(owner)
+}
+
+fn verify_owner_paths(package: &Path, owner: &Path) -> Result<(), String> {
+    for name in ["src", "crates"] {
+        let path = package.join(name);
+        let actual = path
+            .canonicalize()
+            .map_err(|err| format!("resolve {}: {err}", path.display()))?;
+        if actual != owner.join(name) {
+            return Err(format!(
+                "{} does not select the compiled sim-tooling owner",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Runs one simdoc subcommand with `args` for the repository at the
 /// caller's current directory unless `args` names one.
 pub(crate) fn run_forwarded(subcommand: &str, args: &[String]) -> Result<(), String> {
@@ -91,11 +117,11 @@ pub(crate) fn verified_engine() -> Result<&'static Toolchain, String> {
     static ENGINE: OnceLock<Result<Toolchain, String>> = OnceLock::new();
     ENGINE
         .get_or_init(|| {
-            let root = tooling_root();
+            let root = engine_root()?;
             let manifest = fs::read_to_string(root.join("Cargo.toml"))
                 .map_err(|err| format!("read the sim-tooling Cargo.toml: {err}"))?;
             let pin = EncoderPin::from_manifest(&manifest)?;
-            simdoc_pin::verify_source(&root, &pin)?;
+            simdoc_pin::verify_source(root, &pin)?;
             let toolchain = simdoc_pin::locate_toolchain(&pin, &simdoc_pin::candidate_roots(&pin))?;
             let output = engine_command(&toolchain, "identity", &[])?
                 .stderr(Stdio::inherit())
@@ -126,10 +152,10 @@ pub(crate) fn engine_command(
     subcommand: &str,
     args: &[String],
 ) -> Result<Command, String> {
-    let root = tooling_root();
+    let root = engine_root()?;
     let manifest = root.join("crates/simdoc/Cargo.toml");
-    let (home, target, real_home) = private_dirs(&root)?;
-    let mut command = toolchain.command_in(&toolchain.cargo, &root, &[manifest.as_path()])?;
+    let (home, target, real_home) = private_dirs(root)?;
+    let mut command = toolchain.command_in(&toolchain.cargo, root, &[manifest.as_path()])?;
     command
         .env("CARGO_HOME", home)
         .env("HOME", home)
@@ -229,6 +255,30 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn projected_engine_requires_the_compiled_source_and_crates_owner() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = scratch_directory().unwrap().canonicalize().unwrap();
+        let owner = scratch.join("owner");
+        let package = scratch.join("package");
+        fs::create_dir(&owner).unwrap();
+        fs::create_dir(&package).unwrap();
+        for name in ["src", "crates"] {
+            fs::create_dir(owner.join(name)).unwrap();
+            symlink(owner.join(name), package.join(name)).unwrap();
+        }
+        verify_owner_paths(&package, &owner).unwrap();
+        for name in ["src", "crates"] {
+            fs::remove_file(package.join(name)).unwrap();
+            fs::create_dir(package.join(name)).unwrap();
+            assert!(verify_owner_paths(&package, &owner).is_err());
+            fs::remove_dir(package.join(name)).unwrap();
+            symlink(owner.join(name), package.join(name)).unwrap();
+        }
+        fs::remove_dir_all(scratch).unwrap();
+    }
+
     // This calls `engine_command`, which runs the real B7 ancestor-`.cargo`
     // check (`docs/simdoc-trust-boundaries.md`) against this checkout's real
     // path (`tooling_root()`), not a sandboxed fixture. On a machine whose
@@ -278,7 +328,7 @@ mod tests {
             Err(err) => panic!("{err}"),
         };
         assert_eq!(command.get_program(), "/toolchains/1.96.0/bin/cargo");
-        assert_eq!(command.get_current_dir(), Some(tooling_root().as_path()));
+        assert_eq!(command.get_current_dir(), Some(engine_root().unwrap()));
         let args = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -290,7 +340,8 @@ mod tests {
                 "--quiet".to_owned(),
                 "--locked".to_owned(),
                 "--manifest-path".to_owned(),
-                tooling_root()
+                engine_root()
+                    .unwrap()
                     .join("crates/simdoc/Cargo.toml")
                     .to_string_lossy()
                     .into_owned(),

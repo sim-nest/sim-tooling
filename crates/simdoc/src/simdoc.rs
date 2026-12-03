@@ -532,13 +532,13 @@ mod tests {
             "xtask".to_owned(),
             "simdoc".to_owned(),
             "--repo-root".to_owned(),
-            "../sim-cli".to_owned(),
+            "../sim-run".to_owned(),
             "--check".to_owned(),
         ];
 
         let options = SimdocOptions::parse(&args).unwrap();
 
-        assert_eq!(options.root, PathBuf::from("../sim-cli"));
+        assert_eq!(options.root, PathBuf::from("../sim-run"));
         assert!(options.check);
         assert_eq!(options.rustdoc, RustdocMode::Auto);
     }

@@ -51,6 +51,8 @@ mod owner_receipt;
 mod ownership_final;
 mod portable_seams;
 mod product_load_final;
+#[cfg(test)]
+mod projected_source_tests;
 mod release_obligations;
 mod roadmap_authority;
 mod sealed_convergence;

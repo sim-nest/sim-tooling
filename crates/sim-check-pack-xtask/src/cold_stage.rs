@@ -81,7 +81,18 @@ mod tests {
             !claims(&before).iter().any(|claim| claim == "9"),
             "claim 9 is not proved before the cold-stage receipt"
         );
-        let after = admit_cold_stage(&subject).expect("admitted");
+        let observed = admit_cold_stage(&subject);
+        if crate::projected_source_tests::portable_projection() {
+            let error = observed.expect_err("projected source refusal");
+            assert_eq!(error.code, "cold-gap");
+            assert_eq!(
+                error.detail,
+                r#"Qualification("portable phase denominator is incomplete")"#
+            );
+            assert_eq!(final_catalog("").expect("catalog after refusal"), before);
+            return;
+        }
+        let after = observed.expect("admitted");
         assert_eq!(claims(&after), vec!["9".to_owned()]);
         assert_eq!(field(&after, "subject").as_deref(), Some(subject.as_str()));
         assert_eq!(field(&after, "seal").as_deref(), Some("unclaimed"));

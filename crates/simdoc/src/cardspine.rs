@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Build-side Card spine for documentation lanes.
 
 use std::collections::BTreeMap;
@@ -14,7 +19,7 @@ pub const CARD_CONTENT_ID_ALGORITHM: &str = "sim.card-id.sha256-v1";
 /// One browsable documentation Card.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Card {
-    /// Stable subject id, for example `recipe/sim-cli/01-basics/open`.
+    /// Stable subject id, for example `recipe/sim-run/01-basics/open`.
     pub id: String,
     /// Open kind tag, for example `recipe` or `repo-contract`.
     pub kind: String,
