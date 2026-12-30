@@ -89,6 +89,7 @@ mod index_vault_manifest;
 mod json_render;
 mod license_gate;
 mod platform_inventory;
+pub mod publish_gate;
 mod recipe_discovery;
 pub mod review_issuer;
 pub mod review_packet_lint;
