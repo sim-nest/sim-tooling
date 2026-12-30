@@ -77,6 +77,61 @@ pub fn decide(subject: &Subject, draft: &Draft) -> Decision {
     Decision::Issue
 }
 
+/// Collapse every run of whitespace to a single space, so a
+/// harmless reflow - line breaks, indentation, double spaces -
+/// cannot change what a phrase check sees.
+fn normalize(text: &str) -> String {
+    text.split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The preflight decision on a packet's operative phrases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhraseDecision {
+    /// The question and every required phrase survive.
+    Pass,
+    /// A required phrase is absent from the packet.
+    RefuseMissing(String),
+    /// A reversed form of a required phrase is present.
+    RefuseReversed(String),
+}
+
+/// Polarity pairs a reversal swaps. A required phrase
+/// containing the left form is reversed when the packet
+/// carries the right form in its place.
+const REVERSALS: [(&str, &str); 5] = [
+    ("refuse", "issue"),
+    ("must not", "must"),
+    ("never", "always"),
+    ("preserve", "drop"),
+    ("only", "except"),
+];
+
+/// Check the packet's operative phrases against the
+/// issued question and the required cases. Whitespace
+/// reflow preserves the question; a reversal or an
+/// omitted case fails preflight.
+pub fn phrase_preflight(packet: &str, question: &str, required: &[&'static str]) -> PhraseDecision {
+    let normalized = normalize(packet);
+    if !normalized.contains(&normalize(question)) {
+        return PhraseDecision::RefuseMissing("question".to_owned());
+    }
+    for phrase in required {
+        if !normalized.contains(&normalize(phrase)) {
+            return PhraseDecision::RefuseMissing(phrase.to_string());
+        }
+        for (kept, reversed) in REVERSALS {
+            let reversed_phrase = normalize(phrase).replace(kept, reversed);
+            if reversed_phrase != normalize(phrase) && normalized.contains(&reversed_phrase) {
+                return PhraseDecision::RefuseReversed(reversed_phrase);
+            }
+        }
+    }
+    PhraseDecision::Pass
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +222,72 @@ mod tests {
             Decision::Refuse("wrong-candidate")
         );
         assert_eq!(decide(&second, &draft_for(&second)), Decision::Issue);
+    }
+
+    const QUESTION: &str = "Does the issuer decide each review subject?";
+    const REQUIRED: &[&str] = &[
+        "refuse wrong-candidate drafts before send",
+        "the packet must not issue a draft for another candidate",
+        "preserve the genuine lost-A finding",
+        "only replies the caller's obligation permits",
+    ];
+
+    fn issued_packet() -> &'static str {
+        "Review question: Does the issuer decide each review subject?\n\
+         The issuer must refuse wrong-candidate drafts before send.\n\
+         The packet must not issue a draft for another candidate.\n\
+         At the crash, preserve the genuine lost-A finding.\n\
+         Only replies the caller's obligation permits are allowed."
+    }
+
+    #[test]
+    fn original_issued_packet_passes_preflight() {
+        assert_eq!(
+            phrase_preflight(issued_packet(), QUESTION, REQUIRED),
+            PhraseDecision::Pass
+        );
+    }
+
+    #[test]
+    fn reflow_preserves_the_question() {
+        // Same words, re-broken across lines with extra
+        // indentation and double spaces: still passes.
+        let reflowed = "Review question:   Does the issuer\n    decide each review\nsubject?\n\
+            The issuer must refuse wrong-candidate drafts\nbefore   send.\n\
+            The packet must not issue a draft for\nanother candidate.\n\
+            At the crash, preserve the genuine lost-A\nfinding.\n\
+            Only replies the caller's obligation permits\nare allowed.";
+        assert_eq!(
+            phrase_preflight(reflowed, QUESTION, REQUIRED),
+            PhraseDecision::Pass
+        );
+    }
+
+    #[test]
+    fn reversed_instruction_fails_preflight() {
+        // The packet carries the required phrase and, in
+        // addition, its reversed form: the reversal is
+        // what preflight must catch.
+        let reversed = format!(
+            "{}\nThe issuer must issue wrong-candidate drafts before send.",
+            issued_packet()
+        );
+        assert_eq!(
+            phrase_preflight(&reversed, QUESTION, REQUIRED),
+            PhraseDecision::RefuseReversed("issue wrong-candidate drafts before send".to_owned())
+        );
+    }
+
+    #[test]
+    fn omitted_case_fails_preflight() {
+        // The crash case is dropped entirely.
+        let omitted = "Review question: Does the issuer decide each review subject?\n\
+            The issuer must refuse wrong-candidate drafts before send.\n\
+            The packet must not issue a draft for another candidate.\n\
+            Only replies the caller's obligation permits are allowed.";
+        assert_eq!(
+            phrase_preflight(omitted, QUESTION, REQUIRED),
+            PhraseDecision::RefuseMissing("preserve the genuine lost-A finding".to_owned())
+        );
     }
 }
