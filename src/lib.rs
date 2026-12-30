@@ -101,6 +101,7 @@ mod sealed_resources;
 mod simdoc_pin;
 mod simdoc_route;
 mod toolchain_identity;
+pub mod validation_view;
 
 #[cfg(test)]
 mod index_vault_tests;
