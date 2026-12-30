@@ -132,6 +132,53 @@ pub fn phrase_preflight(packet: &str, question: &str, required: &[&'static str])
     PhraseDecision::Pass
 }
 
+/// The preflight decision on a packet's deciding source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceDecision {
+    /// The packet carries the frozen range's body.
+    Present,
+    /// The deciding body is absent or empty.
+    RefuseMissing(&'static str),
+    /// The carried range is not the frozen range.
+    RefuseRange(String),
+}
+
+/// Check that the packet carries the deciding source:
+/// the body of the frozen `base..candidate` range. A
+/// scope-correct packet that omits the deciding code
+/// is refused before send, as is one carrying a
+/// different range.
+pub fn deciding_source_preflight(packet: &str, base: &str, candidate: &str) -> SourceDecision {
+    let expected = format!("--- BEGIN DIFF {base}..{candidate} ---");
+    let lines: Vec<&str> = packet.lines().collect();
+    let Some(begin) = lines.iter().position(|line| line.trim() == expected) else {
+        // A diff for some other range is present, or
+        // none at all: either way the frozen range's
+        // body is not carried.
+        if lines
+            .iter()
+            .any(|line| line.trim_start().starts_with("--- BEGIN DIFF "))
+        {
+            return SourceDecision::RefuseRange(expected);
+        }
+        return SourceDecision::RefuseMissing("deciding-source");
+    };
+    let Some(end) = lines[begin + 1..]
+        .iter()
+        .position(|line| line.trim() == "--- END DIFF ---")
+    else {
+        return SourceDecision::RefuseMissing("deciding-source");
+    };
+    let body = lines[begin + 1..begin + 1 + end]
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    if body == 0 {
+        return SourceDecision::RefuseMissing("deciding-source");
+    }
+    SourceDecision::Present
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +335,75 @@ mod tests {
         assert_eq!(
             phrase_preflight(omitted, QUESTION, REQUIRED),
             PhraseDecision::RefuseMissing("preserve the genuine lost-A finding".to_owned())
+        );
+    }
+
+    const BASE: &str = "7385098fbc01352c6a964e79656ddd2da761e42f";
+    const CANDIDATE: &str = "88c1e787c067acb7867fda6bca7c7009b37a453b";
+
+    fn complete_packet() -> String {
+        format!(
+            "Review question: Does the packet carry the deciding source?\n\
+             --- BEGIN DIFF {BASE}..{CANDIDATE} ---\n\
+             diff --git a/src/review_issuer.rs b/src/review_issuer.rs\n\
+             +fn phrase_preflight(packet: &str) {{}}\n\
+             --- END DIFF ---"
+        )
+    }
+
+    #[test]
+    fn complete_packet_carries_the_deciding_source() {
+        assert_eq!(
+            deciding_source_preflight(&complete_packet(), BASE, CANDIDATE),
+            SourceDecision::Present
+        );
+    }
+
+    #[test]
+    fn missing_body_is_refused_preflight() {
+        // Scope-correct header, no diff body at all.
+        let header_only = "Review question: Does the packet carry the deciding source?";
+        assert_eq!(
+            deciding_source_preflight(header_only, BASE, CANDIDATE),
+            SourceDecision::RefuseMissing("deciding-source")
+        );
+    }
+
+    #[test]
+    fn empty_body_is_refused_preflight() {
+        let empty = format!("--- BEGIN DIFF {BASE}..{CANDIDATE} ---\n\n--- END DIFF ---");
+        assert_eq!(
+            deciding_source_preflight(&empty, BASE, CANDIDATE),
+            SourceDecision::RefuseMissing("deciding-source")
+        );
+    }
+
+    #[test]
+    fn wrong_range_is_refused_preflight() {
+        // The body of a different range does not decide
+        // this question.
+        let wrong = complete_packet().replace(
+            &format!("{BASE}..{CANDIDATE}"),
+            &format!("0a0febb2f0c9a98c93818d8e795409c606ae85b7..{CANDIDATE}"),
+        );
+        assert_eq!(
+            deciding_source_preflight(&wrong, BASE, CANDIDATE),
+            SourceDecision::RefuseRange(format!("--- BEGIN DIFF {BASE}..{CANDIDATE} ---"))
+        );
+    }
+
+    #[test]
+    fn replacement_review_on_same_frozen_candidate_passes() {
+        // Re-issuing the same frozen range carries the
+        // same deciding source: the decision repeats.
+        let packet = complete_packet();
+        assert_eq!(
+            deciding_source_preflight(&packet, BASE, CANDIDATE),
+            deciding_source_preflight(&packet, BASE, CANDIDATE)
+        );
+        assert_eq!(
+            deciding_source_preflight(&packet, BASE, CANDIDATE),
+            SourceDecision::Present
         );
     }
 }
