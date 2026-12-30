@@ -59,6 +59,7 @@ mod cardspine;
 mod cargo_home;
 mod citizenize;
 mod content_digest;
+pub mod disclosure_scan;
 mod dispatch;
 mod docencoder;
 mod file_size_gate;
