@@ -113,7 +113,7 @@ const REVERSALS: [(&str, &str); 5] = [
 /// issued question and the required cases. Whitespace
 /// reflow preserves the question; a reversal or an
 /// omitted case fails preflight.
-pub fn phrase_preflight(packet: &str, question: &str, required: &[&'static str]) -> PhraseDecision {
+pub fn phrase_preflight(packet: &str, question: &str, required: &[&str]) -> PhraseDecision {
     let normalized = normalize(packet);
     if !normalized.contains(&normalize(question)) {
         return PhraseDecision::RefuseMissing("question".to_owned());

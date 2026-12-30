@@ -94,6 +94,7 @@ mod platform_inventory;
 pub mod publish_gate;
 mod recipe_discovery;
 pub mod record_authority;
+pub mod review_issue;
 pub mod review_issuer;
 pub mod review_packet_lint;
 pub mod review_verdict;
