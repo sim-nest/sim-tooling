@@ -53,6 +53,7 @@
 pub mod atelier;
 pub mod bench;
 
+pub mod admission;
 mod build_inputs;
 mod cardspine;
 mod cargo_home;

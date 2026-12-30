@@ -153,6 +153,13 @@ pub fn run(args: Vec<String>) -> Result<(), String> {
 }
 
 fn run_command(args: &[String]) -> Result<(), String> {
+    // The owner run starts only on an admitted
+    // environment: gather facts from the checkout
+    // and refuse before reading or launching any
+    // request.
+    let cwd =
+        std::env::current_dir().map_err(|err| format!("bench run: current directory: {err}"))?;
+    crate::admission::require_admitted(&cwd, args).map_err(|err| format!("bench run: {err}"))?;
     let request_path = option(args, "--request")?;
     let output_path = option(args, "--out")?;
     let request: RunRequest = serde_json::from_slice(
