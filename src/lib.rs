@@ -90,6 +90,7 @@ mod json_render;
 mod license_gate;
 mod platform_inventory;
 mod recipe_discovery;
+pub mod review_issuer;
 mod sealed_resources;
 mod simdoc_pin;
 mod simdoc_route;
