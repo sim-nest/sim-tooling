@@ -127,6 +127,7 @@ pub(crate) fn dispatch(args: Vec<String>) -> Result<(), String> {
             simdoc_pin::run(simdoc_route::engine_root()?, rest)
         }
         [_, command, ..] if command == "citizenize" => citizenize::run(args),
+        [_, command, ..] if command == "admit" => crate::admission::run(args),
         [program, ..] => Err(format!("usage: {program} <{USAGE_COMMANDS}>")),
         [] => Err(format!("usage: xtask <{USAGE_COMMANDS}>")),
     }

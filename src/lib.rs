@@ -53,11 +53,13 @@
 pub mod atelier;
 pub mod bench;
 
+pub mod admission;
 mod build_inputs;
 mod cardspine;
 mod cargo_home;
 mod citizenize;
 mod content_digest;
+pub mod disclosure_scan;
 mod dispatch;
 mod docencoder;
 mod file_size_gate;
@@ -89,11 +91,18 @@ mod index_vault_manifest;
 mod json_render;
 mod license_gate;
 mod platform_inventory;
+pub mod publish_gate;
 mod recipe_discovery;
+pub mod record_authority;
+pub mod review_issue;
+pub mod review_issuer;
+pub mod review_packet_lint;
+pub mod review_verdict;
 mod sealed_resources;
 mod simdoc_pin;
 mod simdoc_route;
 mod toolchain_identity;
+pub mod validation_view;
 
 #[cfg(test)]
 mod index_vault_tests;
